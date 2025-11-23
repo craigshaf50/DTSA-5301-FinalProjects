@@ -1,0 +1,206 @@
+---
+title: "Covid 19 Data Report"
+author: "Craig Shaffer"
+date: "2025-11-22"
+output:
+  pdf_document: default
+  html_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+## Introduction
+
+This report conducts an analysis on Covid 19 cases and deaths for the state of Iowa in the United States. By following the data science process, we will discover trends and patterns that give insight into how the pandemic affected the region. Ultimately, we will answer how Covid 19 impacted both urban and rural counties of Iowa.
+
+## 1 - Loading Libraries and Importing Data
+
+First, install the libraries below if you have not already.
+
+```{r libraries, eval=FALSE}
+install.packages("tidyverse")
+install.packages("lubridate")
+```
+
+Next, we load the necessary libraries and import the Covid 19 Time series Data from <https://github.com/CSSEGISandData/COVID-19/>. It contains information from January 22,2020 until March 9, 2023 for both the world and also just the United States. However, I will be loading in just the tables for the United States for this exercise.
+
+```{r import_data,message=FALSE}
+library(lubridate)
+library(tidyverse)
+confirmed_us <- read.csv("https://raw.githubusercontent.com/CSSEGISandData/COVID-19/master/csse_covid_19_data/csse_covid_19_time_series/time_series_covid19_confirmed_US.csv")
+deaths_us <- read.csv("https://raw.githubusercontent.com/CSSEGISandData/COVID-19/master/csse_covid_19_data/csse_covid_19_time_series/time_series_covid19_deaths_US.csv")
+```
+
+Now that the data set is loaded in, let's look at the structure of it.
+
+```{r view_data}
+str(confirmed_us)
+```
+Based on the output, there are 3342 rows and 1154 columns of data. this data has several categorical columns and identifiers followed by a large number of date columns containing the number of confirmed Covid 19 cases. The structure of the deaths data set is similar. However, it also has an additional 'Population' column. Both will need to be pivoted so that the dates all rest in one column for easier analysis of their values.
+
+## 2 - Tidy and Transform Data  
+
+First, lets pivot both data sets so that they are in the same format. 
+
+```{r pivot_both}
+cases<-confirmed_us %>%
+  pivot_longer(cols=-c(UID:Combined_Key),names_to = "Date", values_to = "Cases")
+deaths<-deaths_us %>%
+  pivot_longer(cols=-c(UID:Population),names_to = "Date", values_to = "Deaths")
+```
+
+Now that both are in the same format, lets combine both into a unified data frame. Additionally, we will remove unnecessary columns and add new ones that may aid our analysis. We will also fix the date column so it is a date data type and rename some columns for readability. The NewCases and NewDeaths are the change in value from the previous day. I have noticed that there are negative values in the data set. It appears that there may have been clerical issues during this this data collection because totals actually decrease on some days.
+
+```{r tidy_data}
+covid_data<-deaths %>%
+  left_join(cases) %>%
+  select(-c(1:5))%>%
+  rename(County=Admin2,State=Province_State,Country=Country_Region,Lon=Long_)%>%
+  filter(State=='Iowa')%>%
+  mutate(Date=mdy(gsub('X','',Date)))%>%
+  group_by(County)%>%
+  mutate(NewDeaths=if_else(is.na(Deaths-lag(Deaths)),0,Deaths-lag(Deaths)),
+         NewCases=if_else(is.na(Cases-lag(Cases)),0,Cases-lag(Cases)))%>%
+  ungroup()
+
+head(covid_data)
+```
+
+We also will remove 'Unassigned' and 'Out of Iowa' Counties from the data set. These are not counties and have no population to reference.
+
+```{r remove_county}
+covid_data<-covid_data%>%
+  filter(!(County %in% c('Out of IA','Unassigned')))
+
+summary(covid_data)
+```
+Next I'm going to create a table with statewide daily totals for everything for ease of creating visuals for the state.
+
+```{r iowa_totals}
+covid_data_ia<-covid_data%>%
+  group_by(State,Date)%>%
+  summarise(Population=sum(Population),Deaths=sum(Deaths),Cases=sum(Cases),NewDeaths=sum(NewDeaths),NewCases=sum(NewCases))%>%
+  ungroup()
+
+head(covid_data_ia)
+```
+
+
+## 3 - Analysis w/ Tables, Visualizations, & Models  
+
+### 3.1 Covid Over Time
+
+First, lets plot Covid 19 cases and deaths in Iowa.
+
+```{r covid_visual_ia}
+covid_data_ia%>%
+  ggplot()+
+  geom_line(aes(x=Date,y=Deaths,color='Deaths'),linewidth=1.5)+
+  geom_line(aes(x=Date,y=Cases,color='Cases'),linewidth=1.5)+
+  labs(color='Legend')+
+  ylab('Count')+
+  xlab('Date')
+```
+
+Looking at the plot, it would appear that many of the Covid 19 cases in Iowa were not fatal. With only 10,725 out of 903,991 reported cases resulting in a death that gives Iowa a survival rate of roughly 98.8% over the 3 year window of recording.
+
+Now, lets look at how these Cases accumulated over time.
+
+```{r covid_case_accumulation}
+covid_data_ia%>%
+  ggplot()+
+  geom_line(aes(x=Date,y=NewCases),color='blue',linewidth=1)+
+  ylab('New Cases')+
+  xlab('Date')
+```
+
+Looking at the plot, it is apparent that something changes roughly halfway through 2021. If you scroll through the data, you will find that updates stopped being daily and were instead weekly. So although the totals appear worse, they actually represent a 7 day period of time. The same is true for the deaths. So analyzing daily data, may be too granular for this type of exercise. Instead a pivot to weekly totals may prove more fruitful in time series analysis.
+
+However, I'd like to know the seasonal trends of the pandemic. So, lets look at Covid 19 cases in each month.
+
+```{r covid_month_cases}
+covid_data_ia%>%
+  group_by(month(Date))%>%
+  summarise(Population=sum(Population),Deaths=sum(Deaths),Cases=sum(Cases),NewDeaths=sum(NewDeaths),NewCases=sum(NewCases))%>%
+  ungroup()%>%
+  ggplot(aes(x=`month(Date)`,y=Cases))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Cases')+
+  xlab('Month')+
+  scale_x_continuous(breaks=seq(1,12,by=1))
+```
+
+It appears that Covid cases are more commonly reported in the fall and winter months of the year. What about Covid deaths?
+
+```{r covid_month_deaths}
+covid_data_ia%>%
+  group_by(month(Date))%>%
+  summarise(Population=sum(Population),Deaths=sum(Deaths),Cases=sum(Cases),NewDeaths=sum(NewDeaths),NewCases=sum(NewCases))%>%
+  ungroup()%>%
+  ggplot(aes(x=`month(Date)`,y=Deaths))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Deaths')+
+  xlab('Month')+
+  scale_x_continuous(breaks=seq(1,12,by=1))
+```
+
+Deaths follow a similar pattern. So both cases and deaths increase in the colder months of the year.
+
+### 3.2 Covid by Population
+
+Next lets see how population impacts our analysis of the Covid 19 pandemic and Iowa. Iowa is a rural, farming state compared to the majority of America. However, it also has larger cities like Des Moines, Iowa City, and Cedar Rapids. So for this exercise, I'm going to break down counties into groups of similar sizes and we will look at how these groups were impacted.
+
+```{r pop}
+population<-covid_data%>%
+  mutate(PopGroup = case_when(Population >= 90000 ~ 'Group 4: Over 90k',
+                   Population >= 25000 ~ 'Group 3: 25k to 90k',
+                   Population >= 10000 ~ 'Group 2: 10k to 25k',
+                   TRUE ~ 'Group 1: Under 10k'))
+head(population)
+```
+
+Now that we have a new classification for which group each county belongs to, Let's look at the survival rate for each group by the end of the pandemic
+
+```{r pop_overall}
+population%>%
+  mutate(PopGroup = case_when(Population >= 90000 ~ 'Group 4: Over 90k',
+                   Population >= 25000 ~ 'Group 3: 25k to 90k',
+                   Population >= 10000 ~ 'Group 2: 10k to 25k',
+                   TRUE ~ 'Group 1: Under 10k'))%>%
+  filter(Date=='2023-03-09')%>%
+  group_by(PopGroup)%>%
+  summarise(Counties=n(),Population=sum(Population),Deaths=sum(Deaths),Cases=sum(Cases))%>%
+  ungroup()%>%
+  mutate(SurvivalRate=1-(Deaths/Cases))%>%
+  ggplot(aes(x=PopGroup,y=SurvivalRate))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Survival Rate')+
+  xlab('Group')+
+  coord_cartesian(ylim=c(.95,1))
+```
+
+This result actually shocked me a little. I figured with the limited reach to rural communities that percentage of deaths would be lower in lower population areas. However the opposite appears to be true. This could be explained in a number of ways. One example would be that more populous areas may have better access to healthcare. Another reason could be that rural areas did not perform as many tests, so their total number of cases may be higher than reported which would boost there percentage. There are many things to consider as to why this is the result we arrived at.
+
+### 3.3 Building a Model
+
+Now that we have more information about the pandemic in Iowa, lets try to predict the number of new deaths.
+
+```{r model}
+m = lm(population$NewDeaths~population$NewCases+population$PopGroup+month(population$Date))
+summary(m)
+```
+This model performed reasonably well. On average, it is roughly half a person off when predicting the number of new deaths. The R squared value means that roughly 28% of the variance in new deaths is explained by the predictors. Additionally, each of our predictors was statistically significant. 
+
+## 4 - Potential Biases 
+
+One area of potential bias is how these cases are counted and reported. Some regions may not have the resources or population to keep up on testing. Additionally, earlier in this report I found some negative values for new cases caused by totals going down. So there are clerical errors in the data set. There reporting in this data set also changed halfway through the pandemic. Instead of daily updates, weekly updates were taking place. This lead to many days with 0 values for new cases and new deaths. 
+
+My personal bias leans toward rural areas in Iowa as that's where I grew up. In some ways I was shocked by how some of the numbers turned out. I did not let it interfere with my analysis and instead looked for explanations in the data. I do think my understanding of the regions allowed me to provide better insight in my analysis as a result.
+
+
+## 5 - Conclusion
+
+The analysis performed in this report highlights important patterns in the Covid 19 data for Iowa. Looking at temporal data, we were able to see trends in cases and deaths. We also were able to see that the colder months at the beginning and end of the year had more cases of Covid than in the middle of the year. When looking at the population, we discovered that high population areas had a higher survival rate than low population areas. Utilizing this knowledge, we were able to build a model that on average is wrong about the number of new deaths by 0.5. Ultimately, by following the data science process, we discovered trends and patterns that gave insight into how the pandemic affected Iowa
+
+

@@ -1,0 +1,226 @@
+---
+title: "NYPD Shooting Incident Data Report"
+author: "Craig Shaffer"
+date: "2025-11-05"
+output:
+  html_document: default
+  pdf_document: default
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+## Introduction
+
+This report conducts an analysis on shooting incident data collected by the NYPD. The primary goal is to explore trends and patterns of shooting incidents in New York City by following the Data Science Process discussed in the class lectures. The analysis will primarily focus on when and where shootings are most frequent.
+
+## 1 - Loading Libraries and Importing Data
+
+First, install the libraries below if you have not already.
+
+```{r libraries, eval=FALSE}
+install.packages("tidyverse")
+install.packages("lubridate")
+```
+
+Next, we load the necessary libraries and import the NYPD Shooting Incident Data from <https://catalog.data.gov/dataset>. This data set contains every shooting incident from 2006 through the previous calendar year. It includes data about the event, the location and time, and information about the suspect and victim demographics.
+
+```{r import_data,message=FALSE}
+library(lubridate)
+library(tidyverse)
+incidents<-read.csv("https://data.cityofnewyork.us/api/views/833y-fsy8/rows.csv?accessType=DOWNLOAD")
+```
+
+Now that the data set is loaded in, let's look at the structure of it.
+
+```{r view_data}
+str(incidents)
+```
+
+Looking at the output, we see that we have 29744 rows and 21 columns of data. The majority of these columns were loaded in as character data. Columns like OCCUR_DATE and OCCUR_TIME will need to be transformed so they can be properly used in analysis. The data also appears to have several instances of empty strings in the first couple rows for columns like LOC_OF_OCCUR_DESC, LOC_CLASSFCTN_DESC, and LOCATION_DESC. It is likely that this trend continues throughout the data, and they may not be the most useful for the analysis.
+
+## 2 - Tidy and Transform Data  
+
+For this exercise, I decided that looking at the time and region of the shooting would be most beneficial. With this decision in mind, I selected the columns BORO, PRECINCT, STATISTICAL_MURDER_FLAG, and created a datetime object called OCCUR_DT by combining OCCUR_DATE and OCCUR_TIME. Additionally, I converted both BORO and PRECINCT to factor data. I also shortened the name of STATISTICAL_MURDER_FLAG and converted it to logical data from character.
+
+```{r tidying_data}
+incidents_datetime <- incidents %>% 
+  mutate(OCCUR_DT = mdy_hms(paste(OCCUR_DATE,OCCUR_TIME)),
+         SMF = as.logical(STATISTICAL_MURDER_FLAG),
+         BORO = as.factor(BORO),
+         PRECINCT = as.factor(PRECINCT))%>%
+  select(OCCUR_DT,BORO,PRECINCT,SMF)
+head(incidents_datetime)
+```
+
+## 3 - Analysis w/ Tables, Visualizations, & Models  
+
+### 3.1 - Yearly Trend of Shootings  
+
+Let's look at the trend of shootings in New York over the years by grouping the data by year.
+
+```{r yearly_trend_table}
+yearly_trend<-incidents_datetime %>% 
+  group_by(year(OCCUR_DT))%>%
+  summarise(count=n(),murders=sum(SMF),murder_pct=sum(SMF)/n())%>%
+  ungroup()%>%
+  rename(year = 'year(OCCUR_DT)')
+yearly_trend
+```
+
+Looking at the table, shootings appear to trend downward until 2020. Let's visualize the number of shootings over time.
+
+```{r yearly_trend_visual}
+yearly_trend%>%
+  ggplot(aes(x=year,y=count))+
+  geom_line(color='blue',linewidth=1.5)+
+  ylab('Shooting Incidents')+
+  xlab('Year')+
+  scale_x_continuous(breaks=seq(2006,2024,by=2))+
+  scale_y_continuous(breaks=seq(0,2100,by=200))
+```
+
+Looking at the trend for each year in the dataset, there is a very clear downward trend until it spikes in 2020. Following the spike, the number of shootings drastically dropped again. This correlates with the timeframe the of the COVID pandemic. It's plausible that the many side effects of the pandemic led to more shootings occurring and being reported.
+
+What about the nature of these shootings? Did the statistical murder rate also increase around the same time?
+
+```{r yearly_murder_pct_visual}
+yearly_trend%>%
+  ggplot(aes(x=year,y=murder_pct))+
+  geom_line(color='blue',linewidth=1.5)+
+  ylab('Murder Pct')+
+  xlab('Year')+
+  scale_x_continuous(breaks=seq(2006,2024,by=2))
+```
+
+Based on this plot, the murder rate appears to have trended down from 2006 to 2013 before trending back up in recent years. The increases and decreases do not follow the same pattern year over year. The number of overall shootings may have correlated with the pandemic, but the murder rate appears to follow its own trend. 
+
+### 3.2 - When Are Shootings Taking Place?  
+
+Now that we've seen the shooting trends over the years, lets look into when shootings are most likely to occur. First, lets look which months these events occur most frequently.
+
+```{r monthly_trend}
+monthly_trend<-incidents_datetime %>% 
+  group_by(month(OCCUR_DT))%>%
+  summarise(count=n(),murders=sum(SMF),murder_pct=sum(SMF)/n())%>%
+  ungroup()%>%
+  rename(month = 'month(OCCUR_DT)')
+monthly_trend%>%
+  ggplot(aes(x=month,y=count))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Shooting Incidents')+
+  xlab('Month')+
+  scale_x_continuous(breaks=seq(1,12,by=1))
+```
+
+Now, let's look at the time of day.
+
+```{r hourly_trend}
+hourly_trend<-incidents_datetime %>% 
+  group_by(hour(OCCUR_DT))%>%
+  summarise(count=n(),murders=sum(SMF),murder_pct=sum(SMF)/n())%>%
+  ungroup()%>%
+  rename(hour = 'hour(OCCUR_DT)')
+hourly_trend%>%
+  ggplot(aes(x=hour,y=count))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Shooting Incidents')+
+  xlab('Hour')+
+  scale_x_continuous(breaks=seq(0,23,by=1))
+```
+
+Based on the plots above, it becomes apparent when shootings incidents are more likely to occur. Shootings trend upward during the warmer months in the middle of the year before going back down as it gets colder. Shootings trend upwards after 9:00 AM and don't start to decrease until 12:00 AM. To me, this tells me shootings occur more frequently during times when people are most likely to be outside. Does this pattern stay true with the murder rate?
+
+```{r monthly_murder_rate}
+monthly_trend%>%
+  ggplot(aes(x=month,y=murder_pct))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Murder Pct')+
+  xlab('Month')+
+  scale_x_continuous(breaks=seq(1,12,by=1))
+```
+
+Looking at the monthly trend, there does not appear to be a significant increasing/decreasing trend in the percent of shootings that are murders. What about the hourly trend?
+
+```{r hourly_murder_rate}
+hourly_trend%>%
+  ggplot(aes(x=hour,y=murder_pct))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Murder Pct')+
+  xlab('Hour')+
+  scale_x_continuous(breaks=seq(0,23,by=1))
+```
+
+The hourly trend has more significant differences than the monthly trend. More shootings appear to be classified as murders in the morning. This could be due to a number of possible reasons. The lower sample of shootings from 6:00 AM to 12:00 PM could be affecting the percentage. If this percentage is real, you could guess that daytime traffic in New York City during the day could impact transport time of shooting victims causing more murders. It's hard to say without more detailed context surrounding individual events.
+
+### 3.3 - Where Are Shootings Taking Place?  
+
+Now that we know when shootings are taking place, let's find out where they are taking place.
+
+```{r boro_count}
+boro_data<-incidents_datetime %>% 
+  group_by(BORO) %>%
+  summarise(count=n(),murders=sum(SMF),murder_pct=sum(SMF)/n())%>%
+  ungroup()
+boro_data%>%
+  ggplot(aes(x=BORO,y=count))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Shooting Incidents')+
+  xlab('Borough')
+```
+
+Looking at the plot above most shootings are taking place in Brooklyn and the Bronx. Without knowing the population of these areas you could assume these would be the most dangerous areas to be. However, after finding the estimated population for each borough from July 2024 at <https://www.nyc.gov/assets/planning/downloads/pdf/our-work/reports/new-york-city-population-estimates-and-trends_may-2025.pdf>, we can look at the number of shootings per 100k residents.
+
+```{r incident_rate}
+pop<-c(1384724,2617631,1660664,2316841,498212) #sourced from www.nyc.gov
+boro_data_with_pop<-cbind(boro_data,pop)%>%
+  mutate(shoot_p100k = count/(pop/100000))
+boro_data_with_pop%>%
+  ggplot(aes(x=BORO,y=shoot_p100k))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Shooting Incidents per 100k Residents')+
+  xlab('Borough')
+```
+
+With the context of population size, we can see that the Bronx and Brooklyn remained the areas with the highest number of shootings. However, the Bronx has a significantly larger amount of shootings per 100k residents. The Bronx has >3 times as many shootings per 100k residents than both Queens and Staten Island. Does the murder rate also change with the boroughs?
+
+```{r boro_murder_rate}
+boro_data%>%
+  ggplot(aes(x=BORO,y=murder_pct))+
+  geom_bar(stat = "identity",fill='blue')+
+  ylab('Murder Pct')+
+  xlab('Borough')
+```
+
+Based on this plot, the borough does not appear to have a major impact on the percentage of shootings that are recorded as a statistical murder. This plot has Manhattan at the lowest percentage with 18.1% and Staten Island with the highest percentage with 20.7%.
+
+### 3.4 - Building A Model
+
+Next, let's try to fit a model to predict whether a shooting incident results in a murder based on region and time of day.
+
+```{r modeling}
+m<-glm(SMF~BORO+hour(OCCUR_DT)+month(OCCUR_DT),data=incidents_datetime,family='binomial')
+summary(m)
+```
+
+Based on the summary of the model, this would not be useful in predicting if a shooting results in a murder. However, we can see that shootings in Manhattan are less likely to result in murder than the baseline borough (the Bronx) based on the statistically significant negative effect (p=0.0498).
+
+Let's attempt to accomplish the same goal, but using precinct data instead.
+
+```{r modeling2}
+m<-glm(SMF~PRECINCT+hour(OCCUR_DT)+month(OCCUR_DT),data=incidents_datetime,family='binomial')
+summary(m)
+```
+
+Looking at this model, it is slightly more accurate. However, it still is not very useful in predicting whether a shooting results in a murder or not. What it does tell us is how each precinct compares to the baseline precinct (Precinct 1). Based on the output, shootings taking place in the following precincts are less likely to be a murder based on their statistically significant (p<0.05) negative effects: 7, 20, 23, 25, 26, 28, 32, 34, 40, 42, 43, 44, 52, 66, 69, 71, 73, 76, 78, 79, 81, 83, 84, 90, 94, 100, 101, 103, 108, 114, and 120. 
+
+## 4 - Potential Biases  
+
+There are many potential sources of bias in this dataset. One of which could be geographical bias. The location of the each data point could have varying levels of reporting based on population and resources available. Some areas have a larger presence of policing, more security cameras, record more data, and have more funding. Another potential point of bias is that the number of events are not evenly distributed causing some time frames to have more of an impact on the analysis than others. 
+
+My personal bias tends to focus on statistics and patterns that appear in the data. In order to mitigate this, I have tried to look at things with more context surrounding these numbers and the potential human impact.
+
+## 5 - Conclusion
+
+The analysis performed in this report highlights important patterns in the shooting incident data for New York City. The year over year trend of incidents shows declining numbers before spiking in 2020. This suggests that major societal events like a pandemic can impact patterns of gun violence. The investigation into temporal data revealed shootings peak during the warmer months and at night. The analysis of geographic data revealed that the Bronx has the largest number of shootings per 100,000 residents. Ultimately, the most likely time and place of a shooting in New York City is in the middle of a summer night in the Bronx.
+
